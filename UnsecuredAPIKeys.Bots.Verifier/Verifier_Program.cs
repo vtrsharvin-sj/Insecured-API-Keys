@@ -570,7 +570,8 @@ namespace UnsecuredAPIKeys.Bots.Verifier
                         .Where(s => s.Status != ApiStatusEnum.Invalid && 
                                    s.Status != ApiStatusEnum.Removed && 
                                    s.Status != ApiStatusEnum.FlaggedForRemoval && 
-                                   s.Status != ApiStatusEnum.NoLongerWorking)
+                                   s.Status != ApiStatusEnum.NoLongerWorking &&
+                                   s.Status != ApiStatusEnum.Error)
                         .Where(s => s.Status != ApiStatusEnum.Valid || s.LastCheckedUTC == null || s.LastCheckedUTC < validKeyGracePeriod);
                     
                     // Exclude ApiTypes that have verificationUse: false
@@ -581,9 +582,14 @@ namespace UnsecuredAPIKeys.Bots.Verifier
                             _excludedApiTypes.Count, string.Join(", ", _excludedApiTypes));
                     }
                     
+                    // ThenBy(Id) must match BatchLockingService.AcquireBatchLockAsync's ordering
+                    // exactly, otherwise this re-fetch can select a different set of keys than the
+                    // one that was originally counted into batch.KeyCount, making the batch appear
+                    // empty even though eligible keys exist in range.
                     var keysToProcess = await keysToProcessQuery
                         .OrderBy(k => k.LastCheckedUTC ?? DateTime.MinValue)
                         .ThenBy(k => k.Status == ApiStatusEnum.ValidNoCredits ? 2 : k.Status == ApiStatusEnum.Valid ? 1 : 0)
+                        .ThenBy(k => k.Id)
                         .Take(batch.KeyCount)  // Limit to the original batch size
                         .ToListAsync(_cancellationTokenSource.Token);
                     

@@ -86,10 +86,15 @@ namespace UnsecuredAPIKeys.Bots.Verifier.Services
                         keysQuery = keysQuery.Where(k => k.Id < activeBatch.StartKeyId || k.Id > activeBatch.EndKeyId);
                     }
 
-                    // Get the next batch of keys
+                    // Get the next batch of keys. ThenBy(Id) makes the ordering deterministic —
+                    // without it, rows tying on LastCheckedUTC (e.g. many NULLs) can come back in
+                    // a different order each time this query runs, so the set of IDs picked here
+                    // could differ from the set GetKeysForBatchAsync re-derives later from the
+                    // same [StartKeyId, EndKeyId] window, making the batch appear to contain 0 keys.
                     var keysToProcess = await keysQuery
                         .OrderBy(k => k.LastCheckedUTC ?? DateTime.MinValue)
                         .ThenBy(k => k.Status == ApiStatusEnum.ValidNoCredits ? 2 : k.Status == ApiStatusEnum.Valid ? 1 : 0)
+                        .ThenBy(k => k.Id)
                         .Select(k => k.Id)
                         .Take(batchSize)
                         .ToListAsync(cancellationToken);
