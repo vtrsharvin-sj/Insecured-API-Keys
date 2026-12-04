@@ -38,7 +38,7 @@ namespace UnsecuredAPIKeys.Bots.Verifier.Services
             return $"{hostname}-{processId}-{timestamp}";
         }
 
-        public async Task<VerificationBatch?> AcquireBatchLockAsync(DBContext dbContext, int batchSize, CancellationToken cancellationToken)
+        public async Task<VerificationBatch?> AcquireBatchLockAsync(DBContext dbContext, int batchSize, CancellationToken cancellationToken, IReadOnlySet<ApiTypeEnum>? excludedApiTypes = null)
         {
             // Use execution strategy to handle retries with transactions
             var strategy = dbContext.Database.CreateExecutionStrategy();
@@ -79,6 +79,15 @@ namespace UnsecuredAPIKeys.Bots.Verifier.Services
                                    s.Status != ApiStatusEnum.NoLongerWorking &&
                                    s.Status != ApiStatusEnum.Error)
                         .Where(s => s.Status != ApiStatusEnum.Valid || s.LastCheckedUTC == null || s.LastCheckedUTC < validKeyGracePeriod);
+
+                    // Exclude ApiTypes that have no verifier implementation. Without this, a batch's
+                    // [StartKeyId, EndKeyId] window can end up built entirely from keys of an excluded
+                    // type (e.g. a provider with no validator), so the later re-fetch that also
+                    // excludes them finds 0 keys even though the batch "selected" 1000.
+                    if (excludedApiTypes is { Count: > 0 })
+                    {
+                        keysQuery = keysQuery.Where(k => !excludedApiTypes.Contains(k.ApiType));
+                    }
 
                     // Exclude keys already in active batches
                     foreach (var activeBatch in activeBatches)

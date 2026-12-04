@@ -543,8 +543,10 @@ namespace UnsecuredAPIKeys.Bots.Verifier
                     _logger?.LogInformation("Proxy usage is disabled or HttpClientFactory not available.");
                 }
 
-                // Acquire a batch lock
-                var batch = await batchLockingService.AcquireBatchLockAsync(dbContext, 1000, _cancellationTokenSource.Token);
+                // Acquire a batch lock. Pass the excluded ApiTypes so a batch's ID window is never
+                // built entirely out of keys with no verifier implementation (e.g. ElevenLabs) —
+                // otherwise the batch "selects" 1000 keys that the later re-fetch filters down to 0.
+                var batch = await batchLockingService.AcquireBatchLockAsync(dbContext, 1000, _cancellationTokenSource.Token, _excludedApiTypes);
                 
                 if (batch == null)
                 {
@@ -586,16 +588,6 @@ namespace UnsecuredAPIKeys.Bots.Verifier
                     // exactly, otherwise this re-fetch can select a different set of keys than the
                     // one that was originally counted into batch.KeyCount, making the batch appear
                     // empty even though eligible keys exist in range.
-                    // Diagnostic: count how many rows satisfy the range+status filter before any
-                    // ordering/Take/exclusion is applied, so we can tell whether the problem is the
-                    // filter itself or something added afterwards (ordering, Take, ApiType exclusion).
-                    var rawRangeCount = await dbContext.APIKeys
-                        .Where(k => k.Id >= batch.StartKeyId && k.Id <= batch.EndKeyId)
-                        .CountAsync(_cancellationTokenSource.Token);
-                    var eligibleBeforeExclusionCount = await keysToProcessQuery.CountAsync(_cancellationTokenSource.Token);
-                    _logger?.LogInformation("DIAG batch {BatchId}: rows in ID range = {RawRangeCount}, eligible after status+type filter = {EligibleCount}",
-                        batchId, rawRangeCount, eligibleBeforeExclusionCount);
-
                     var keysToProcess = await keysToProcessQuery
                         .OrderBy(k => k.LastCheckedUTC ?? DateTime.MinValue)
                         .ThenBy(k => k.Status == ApiStatusEnum.ValidNoCredits ? 2 : k.Status == ApiStatusEnum.Valid ? 1 : 0)
