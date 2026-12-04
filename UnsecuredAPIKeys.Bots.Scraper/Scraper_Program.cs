@@ -224,9 +224,16 @@ namespace UnsecuredAPIKeys.Bots.Scraper
             SearchProviderToken? activeToken;
             ISearchProvider searchProvider;
 
-            using (var scope = serviceProvider.CreateScope())
+            // Kept alive for the rest of this cycle (disposed at the very end of the method) so that
+            // 'searchProvider' — resolved from it below — gets a DBContext whose change tracker
+            // starts empty for this cycle. Resolving ISearchProvider from the *root* serviceProvider
+            // (the old code) made its pooled DBContext live for the entire process lifetime, so
+            // entities tracked in cycle N were still cached when cycle N+1 tried to track the same
+            // SearchQuery row again, causing "entity already tracked" conflicts after a few cycles.
+            using var cycleScope = serviceProvider.CreateScope();
+
             {
-                var dbContext = scope.ServiceProvider.GetRequiredService<DBContext>();
+                var dbContext = cycleScope.ServiceProvider.GetRequiredService<DBContext>();
 
                 var allowScraperSetting = await dbContext.ApplicationSettings.SingleOrDefaultAsync(x => x.Key == "AllowScraper");
                 bool canRunScraper = bool.TryParse(allowScraperSetting?.Value, out var parsedAllowScraper) ? parsedAllowScraper : false;
@@ -249,7 +256,7 @@ namespace UnsecuredAPIKeys.Bots.Scraper
                 {
                     activeToken.LastUsedUTC = DateTime.UtcNow;
                     await dbContext.SaveChangesAsync();
-                    searchProvider = GetSearchProvider(serviceProvider, activeToken.SearchProvider);
+                    searchProvider = GetSearchProvider(cycleScope.ServiceProvider, activeToken.SearchProvider);
                     logger?.LogInformation("Using {ProviderName} provider with token ID {TokenId}", activeToken.SearchProvider, activeToken.Id);
                 }
                 else

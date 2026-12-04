@@ -60,13 +60,20 @@ namespace UnsecuredAPIKeys.Providers.Search_Providers
                         if (page == 1)
                         {
                             query.SearchResultsCount = searchResult.TotalCount;
-                            // Use Entry to avoid tracking conflicts when the same entity
-                            // is tracked by the scraper's outer scope
-                            var entry = dbContext.Entry(query);
-                            if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Detached)
-                                dbContext.SearchQueries.Update(query);
+
+                            // Defensive: if some other code path already tracks a SearchQuery with
+                            // this Id on this context, update that tracked instance's property
+                            // instead of calling Update(query), which would throw an identity
+                            // conflict. Normally this dbContext is scraper-cycle-scoped and starts
+                            // with an empty change tracker, so this is just a safety net.
+                            var alreadyTracked = dbContext.ChangeTracker.Entries<SearchQuery>()
+                                .FirstOrDefault(e => e.Entity.Id == query.Id);
+
+                            if (alreadyTracked != null && !ReferenceEquals(alreadyTracked.Entity, query))
+                                alreadyTracked.Entity.SearchResultsCount = searchResult.TotalCount;
                             else
-                                entry.Property(q => q.SearchResultsCount).IsModified = true;
+                                dbContext.SearchQueries.Update(query);
+
                             await dbContext.SaveChangesAsync();
                         }
                     }
